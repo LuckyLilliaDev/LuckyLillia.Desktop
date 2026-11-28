@@ -32,7 +32,7 @@ public class AboutViewModel : ViewModelBase
     public Func<Task>? RestartServicesCallback { get; set; }
 
     // GitHub 仓库地址
-    private const string AppGitHubUrl = "https://github.com/LLOneBot/LuckyLilliaDesktop.Avalonia";
+    private const string AppGitHubUrl = "https://github.com/LuckyLilliaDev/LuckyLillia.Desktop";
     private const string LLBotGitHubUrl = "https://github.com/LLOneBot/LuckyLilliaBot";
     private const string QQGroupUrl = "https://qm.qq.com/q/4XrMj9iReU";
 

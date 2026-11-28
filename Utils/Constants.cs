@@ -27,7 +27,7 @@ public static class Constants
     public static class GitHubRepos
     {
         public const string LLBot = "LLOneBot/LuckyLilliaBot";
-        public const string App = "LLOneBot/LuckyLilliaDesktop.Avalonia";
+        public const string App = "LuckyLilliaDev/LuckyLillia.Desktop";
     }
 
     /// <summary>

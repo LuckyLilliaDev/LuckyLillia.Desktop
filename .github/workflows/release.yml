@@ -79,7 +79,7 @@ jobs:
             Remove-Item package -Recurse -Force -ErrorAction SilentlyContinue
             New-Item -ItemType Directory package | Out-Null
             Copy-Item .\artifacts\publish-win-x64-aot\lucky-lillia-desktop.exe package\
-            @{ name = $name; version = $version; repository = @{ type = 'git'; url = 'https://github.com/LLOneBot/LuckyLilliaDesktop.Avalonia' } } |
+            @{ name = $name; version = $version; repository = @{ type = 'git'; url = 'https://github.com/LuckyLilliaDev/LuckyLillia.Desktop' } } |
               ConvertTo-Json | Out-File -FilePath package\package.json -Encoding utf8
             tar -czf desktop.tgz package
             npm publish desktop.tgz --provenance --access public
@@ -159,7 +159,7 @@ jobs:
             rm -rf package && mkdir -p package
             cp -r bin/Release/net10.0/osx-${{ matrix.arch }}/LuckyLilliaDesktop.app package/
             NAME="$name" node -e '
-              const repository = { type: "git", url: "https://github.com/LLOneBot/LuckyLilliaDesktop.Avalonia" }
+              const repository = { type: "git", url: "https://github.com/LuckyLilliaDev/LuckyLillia.Desktop" }
               require("fs").writeFileSync("package/package.json", JSON.stringify({ name: process.env.NAME, version: process.env.VERSION, repository }, null, 2) + "\n")'
             tar -czf desktop.tgz package
             npm publish desktop.tgz --provenance --access public
