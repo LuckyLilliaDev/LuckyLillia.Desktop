@@ -12,8 +12,6 @@ jobs:
     permissions:
       contents: write
       id-token: write
-    env:
-      HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
 
     steps:
       - name: Checkout code
@@ -66,16 +64,14 @@ jobs:
         if: github.event_name == 'push'
         run: npm install -g npm@latest
 
-      # @luckylillia-dev/desktop-<platform> by npm trusted publishing (OIDC). lucky-lillia-desktop-<platform>, which
-      # Desktop before 4.0.0 updates from, gets the release too with NPM_TOKEN: those reach a Desktop on the new name
-      - name: Prepare and publish npm packages
+      # npm trusted publishing (OIDC): the package trusts this repository's release.yml. A version already on npm is
+      # left as it is, so a release can run again for its GitHub release
+      - name: Prepare and publish npm package
         if: github.event_name == 'push'
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           $version = "${{ github.ref_name }}".TrimStart('v')
-          foreach ($name in '@luckylillia-dev/desktop-win-x64', 'lucky-lillia-desktop-win-x64') {
-            if (-not $name.StartsWith('@') -and $env:HAS_NPM_TOKEN -ne 'true') { Write-Host "No NPM_TOKEN: $name is not published"; continue }
+          foreach ($name in @('@luckylillia-dev/desktop-win-x64')) {
+            if (npm view "$name@$version" version 2>$null) { Write-Host "$name@$version is already on npm"; continue }
             Remove-Item package -Recurse -Force -ErrorAction SilentlyContinue
             New-Item -ItemType Directory package | Out-Null
             Copy-Item .\artifacts\publish-win-x64-aot\lucky-lillia-desktop.exe package\
@@ -91,8 +87,6 @@ jobs:
     permissions:
       contents: write
       id-token: write
-    env:
-      HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
     strategy:
       matrix:
         arch: [arm64] # x64 暂时注释
@@ -146,16 +140,14 @@ jobs:
         if: github.event_name == 'push'
         run: npm install -g npm@latest
 
-      # As on Windows: the new name by OIDC, then the name Desktop before 4.0.0 updates from, with NPM_TOKEN
-      - name: Prepare and publish npm packages
+      # As on Windows
+      - name: Prepare and publish npm package
         if: github.event_name == 'push'
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           VERSION="${{ github.ref_name }}"
           export VERSION="${VERSION#v}"
-          for name in "@luckylillia-dev/desktop-macos-${{ matrix.arch }}" "lucky-lillia-desktop-macos-${{ matrix.arch }}"; do
-            if [[ "$name" != @* && "$HAS_NPM_TOKEN" != true ]]; then echo "No NPM_TOKEN: $name is not published"; continue; fi
+          for name in "@luckylillia-dev/desktop-macos-${{ matrix.arch }}"; do
+            if [ -n "$(npm view "$name@$VERSION" version 2>/dev/null)" ]; then echo "$name@$VERSION is already on npm"; continue; fi
             rm -rf package && mkdir -p package
             cp -r bin/Release/net10.0/osx-${{ matrix.arch }}/LuckyLilliaDesktop.app package/
             NAME="$name" node -e '

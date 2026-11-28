@@ -17,7 +17,7 @@ public static class Constants
     {
         public const string LLBot = "@luckylillia-dev/luckylillia";
         public static string Node => PlatformHelper.GetPlatformPackageName("@luckylillia-dev/node");
-        // Desktop before 4.0.0 updates from lucky-lillia-desktop-<platform>, which gets 4.0.0 as well
+        // Desktop before 4.0.0 updates from lucky-lillia-desktop-<platform>, which is no longer released
         public static string App => PlatformHelper.GetPlatformPackageName("@luckylillia-dev/desktop");
     }
 
