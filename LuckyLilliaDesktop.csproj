@@ -13,7 +13,7 @@
     <Product>Lucky Lillia Desktop</Product>
     <AssemblyTitle>Lucky Lillia Desktop</AssemblyTitle>
     <Description>幸运莉莉娅桌面端</Description>
-    <Version>3.1.2</Version>
+    <Version>4.0.0</Version>
     <LangVersion>14</LangVersion>
     <!-- Utils/WebView2 的 [GeneratedComInterface] 生成代码需要 unsafe -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
