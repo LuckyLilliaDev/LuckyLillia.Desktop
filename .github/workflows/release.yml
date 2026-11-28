@@ -56,36 +56,35 @@ jobs:
           path: lucky-lillia-desktop-win-x64.zip
 
       - name: Setup Node.js
-        if: github.event_name == 'push' && env.HAS_NPM_TOKEN == 'true'
+        if: github.event_name == 'push'
         uses: actions/setup-node@v4
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Update npm
-        if: github.event_name == 'push' && env.HAS_NPM_TOKEN == 'true'
+        if: github.event_name == 'push'
         run: npm install -g npm@latest
 
-      - name: Prepare and publish npm package
-        if: github.event_name == 'push' && env.HAS_NPM_TOKEN == 'true'
+      # @luckylillia-dev/desktop-<platform> by npm trusted publishing (OIDC). lucky-lillia-desktop-<platform>, which
+      # Desktop before 4.0.0 updates from, gets the release too with NPM_TOKEN: those reach a Desktop on the new name
+      - name: Prepare and publish npm packages
+        if: github.event_name == 'push'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           $version = "${{ github.ref_name }}".TrimStart('v')
-          mkdir package
-          copy .\artifacts\publish-win-x64-aot\lucky-lillia-desktop.exe package\
-          @"
-          {
-            "name": "lucky-lillia-desktop-win-x64",
-            "version": "$version",
-            "repository": {
-              "type": "git",
-              "url": "https://github.com/LLOneBot/LuckyLilliaDesktop.Avalonia"
-            }
+          foreach ($name in '@luckylillia-dev/desktop-win-x64', 'lucky-lillia-desktop-win-x64') {
+            if (-not $name.StartsWith('@') -and $env:HAS_NPM_TOKEN -ne 'true') { Write-Host "No NPM_TOKEN: $name is not published"; continue }
+            Remove-Item package -Recurse -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory package | Out-Null
+            Copy-Item .\artifacts\publish-win-x64-aot\lucky-lillia-desktop.exe package\
+            @{ name = $name; version = $version; repository = @{ type = 'git'; url = 'https://github.com/LLOneBot/LuckyLilliaDesktop.Avalonia' } } |
+              ConvertTo-Json | Out-File -FilePath package\package.json -Encoding utf8
+            tar -czf desktop.tgz package
+            npm publish desktop.tgz --provenance --access public
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          "@ | Out-File -FilePath package\package.json -Encoding utf8
-          tar -czf lucky-lillia-desktop-win-x64.tgz package
-          npm publish lucky-lillia-desktop-win-x64.tgz --provenance --access public
 
   release-macos:
     runs-on: macos-latest
@@ -137,37 +136,34 @@ jobs:
           path: lucky-lillia-desktop-macos-${{ matrix.arch }}.tar.gz
 
       - name: Setup Node.js
-        if: github.event_name == 'push' && env.HAS_NPM_TOKEN == 'true'
+        if: github.event_name == 'push'
         uses: actions/setup-node@v4
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Update npm
-        if: github.event_name == 'push' && env.HAS_NPM_TOKEN == 'true'
+        if: github.event_name == 'push'
         run: npm install -g npm@latest
 
-      - name: Prepare and publish npm package
-        if: github.event_name == 'push' && env.HAS_NPM_TOKEN == 'true'
+      # As on Windows: the new name by OIDC, then the name Desktop before 4.0.0 updates from, with NPM_TOKEN
+      - name: Prepare and publish npm packages
+        if: github.event_name == 'push'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           VERSION="${{ github.ref_name }}"
-          VERSION="${VERSION#v}"
-          mkdir -p package
-          cp -r bin/Release/net10.0/osx-${{ matrix.arch }}/LuckyLilliaDesktop.app package/
-          cat > package/package.json << EOF
-          {
-            "name": "lucky-lillia-desktop-macos-${{ matrix.arch }}",
-            "version": "$VERSION",
-            "repository": {
-              "type": "git",
-              "url": "https://github.com/LLOneBot/LuckyLilliaDesktop.Avalonia"
-            }
-          }
-          EOF
-          tar -czf lucky-lillia-desktop-macos-${{ matrix.arch }}.tgz package
-          npm publish lucky-lillia-desktop-macos-${{ matrix.arch }}.tgz --provenance --access public
+          export VERSION="${VERSION#v}"
+          for name in "@luckylillia-dev/desktop-macos-${{ matrix.arch }}" "lucky-lillia-desktop-macos-${{ matrix.arch }}"; do
+            if [[ "$name" != @* && "$HAS_NPM_TOKEN" != true ]]; then echo "No NPM_TOKEN: $name is not published"; continue; fi
+            rm -rf package && mkdir -p package
+            cp -r bin/Release/net10.0/osx-${{ matrix.arch }}/LuckyLilliaDesktop.app package/
+            NAME="$name" node -e '
+              const repository = { type: "git", url: "https://github.com/LLOneBot/LuckyLilliaDesktop.Avalonia" }
+              require("fs").writeFileSync("package/package.json", JSON.stringify({ name: process.env.NAME, version: process.env.VERSION, repository }, null, 2) + "\n")'
+            tar -czf desktop.tgz package
+            npm publish desktop.tgz --provenance --access public
+          done
 
   create-release:
     if: github.event_name == 'push'
