@@ -38,7 +38,7 @@ public enum ServicePhase
 }
 
 /// <summary>
-/// 控制面板: 准备运行时 -> 拉起唯一的 LLBot 管理进程 (llbot.js -> llbot-manager.js) -> 等统一网关 WebUI 就绪 -> 嵌进 WebView2.
+/// 控制面板: 准备运行时 -> 拉起唯一的 LLBot 管理进程 (llbot.js -> llbot-manager.js) -> 等统一网关 WebUI 就绪 -> 内嵌浏览器.
 /// 多实例增删改启停、登录方式、协议与 WebUI 密码全在 LLBot 统一 WebUI 里处理. 见 doc/llbot-webui.md.
 /// </summary>
 public class HomeViewModel : ViewModelBase
@@ -154,8 +154,8 @@ public class HomeViewModel : ViewModelBase
     private int? _exitCode;
     private string _serviceMessage = string.Empty;
 
-    // 内嵌视图是否可用: 非 Windows / 没装运行时 / 初始化失败 都为 false, 页面改成"在浏览器打开"
-    private bool _webViewSupported = WebView2Runtime.IsAvailable;
+    // Windows 用 WebView2, macOS 用系统 WKWebView; 缺运行时或初始化失败时回退到浏览器.
+    private bool _webViewSupported = Controls.WebViewHost.IsSupported;
     public bool WebViewSupported
     {
         get => _webViewSupported;
@@ -982,7 +982,7 @@ public class HomeViewModel : ViewModelBase
 
     public void ReportWebViewFailure(Exception ex)
     {
-        _logger.LogError(ex, "内嵌 WebView2 初始化失败");
+        _logger.LogError(ex, "内嵌 WebView 初始化失败");
         _webViewFailure = ex.Message;
         WebViewSupported = false;
     }

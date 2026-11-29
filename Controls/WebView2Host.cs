@@ -17,23 +17,13 @@ using Serilog;
 
 namespace LuckyLilliaDesktop.Controls;
 
-/// <summary>导航前预置到 <see cref="Url"/> 上的 cookie (host-only, path=/).</summary>
-public sealed record WebViewCookie(string Url, string Name, string Value, TimeSpan Lifetime);
-
-public sealed class WebViewNavigationCompletedEventArgs(bool isSuccess, int webErrorStatus) : EventArgs
-{
-    public bool IsSuccess { get; } = isSuccess;
-    /// <summary>COREWEBVIEW2_WEB_ERROR_STATUS 枚举值, 只用于日志 / 提示.</summary>
-    public int WebErrorStatus { get; } = webErrorStatus;
-}
-
 /// <summary>
 /// 把 WebView2 挂进 Avalonia 的 NativeControlHost: 自建一个子 HWND 交给 Avalonia 定位, WebView2 控制器再挂在这个 HWND 上.
 /// 非 Windows 平台不会创建任何原生内容 (调用方按 <see cref="WebView2Runtime.IsAvailable"/> 决定是否显示本控件).
 /// 原生 HWND 永远盖在 Avalonia 内容之上 (airspace), 所以要显示遮罩时必须把本控件 IsVisible 设为 false.
 /// 渲染路径上的坑 (分层宿主窗口 / 合成模式) 见 doc/webview2.md.
 /// </summary>
-public sealed partial class WebView2Host : NativeControlHost
+public sealed partial class WebView2Host : NativeControlHost, IEmbeddedWebView
 {
     public static readonly StyledProperty<string?> SourceProperty =
         AvaloniaProperty.Register<WebView2Host, string?>(nameof(Source));
@@ -464,7 +454,7 @@ public sealed partial class WebView2Host : NativeControlHost
     // WebUI 把自己的主题档位存在 localStorage "llbot-theme" (zustand persist, 只存 mode; main.tsx 首屏也读它), 用户在 WebUI 里
     // 手动选过亮 / 暗的实例就不再看 prefers-color-scheme. 嵌在桌面端里时主题以桌面端为准: 每个文档的脚本跑起来之前先把 mode 改回
     // auto, 它就跟着上面模拟的 prefers-color-scheme 走. 键名和结构对应 LLBot FE 的 stores/themeStore.ts.
-    private const string ThemeFollowScript = """
+    internal const string ThemeFollowScript = """
         (() => {
           try {
             const key = 'llbot-theme';

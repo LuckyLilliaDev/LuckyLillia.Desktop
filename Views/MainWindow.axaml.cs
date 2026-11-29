@@ -6,7 +6,6 @@ using Avalonia.Platform;
 using Avalonia.VisualTree;
 using LuckyLilliaDesktop.Services;
 using LuckyLilliaDesktop.Utils;
-using LuckyLilliaDesktop.Utils.WebView2;
 using LuckyLilliaDesktop.ViewModels;
 using Microsoft.Extensions.Logging;
 using System;
@@ -666,15 +665,7 @@ public partial class MainWindow : Window
     // 本进程在 KILL_ON_JOB_CLOSE 的 Job Object 里, 进程一退整棵树 (含 WebView2 的几个进程) 会被直接杀掉, 浏览器进程来不及把
     // 还没落盘的 cookie 写下去 (Chromium 每 30 秒才提交一次; WebUI 的登录态就是个 cookie). 所以退出前先正常关掉 WebView、放掉
     // environment, 等浏览器进程自己退出 (通常几百毫秒), 最多等 3 秒.
-    public async Task ShutdownWebViewAsync()
-    {
-        var pid = HomePageView.WebView.BrowserProcessId;
-        HomePageView.WebView.Shutdown();
-        WebView2Runtime.Shutdown();
-        if (pid is not int browserPid) return;
-        // 超时就交给 Job Object 收尾
-        await WebView2Runtime.WaitForBrowserExitAsync(browserPid);
-    }
+    public Task ShutdownWebViewAsync() => HomePageView.WebView.ShutdownAsync();
 
     public void RestoreFromTray()
     {

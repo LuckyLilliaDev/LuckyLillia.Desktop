@@ -1,11 +1,15 @@
-# WebView2 嵌入 (NativeAOT)
+# 内嵌 WebView (WebView2 / WKWebView, NativeAOT)
 
-控制面板就是一个 WebView2, 显示 Desktop 自己拉起的 LLBot 的 WebUI. 代码:
+控制面板显示 Desktop 自己拉起的 LLBot 的 WebUI。Windows 使用 WebView2，macOS 使用系统 WKWebView。
+下文的 COM、HWND、CDP 和浏览器挂起行为描述 Windows 后端，macOS 差异见文末。代码:
 
 - `Utils/WebView2/WebView2Interop.cs` -- 手写的 COM 接口声明 + 回调实现 + `WebView2Loader` 导出
 - `Utils/WebView2/WebView2Runtime.cs` -- 运行时探测, 进程内唯一的 `CoreWebView2Environment`, 用户数据目录
 - `Controls/WebView2Host.cs` -- Avalonia `NativeControlHost` 子类, 自建子 HWND 挂 WebView2 控制器
-- `Views/Pages/HomePage.axaml` -- 工具条 + `WebView2Host` + 遮罩; `HomeViewModel` 决定什么时候显示谁
+- `Controls/WebViewHost.cs` -- 按平台选择 WebView2 / WKWebView 的统一宿主
+- `Views/Pages/HomePage.axaml` -- 工具条 + `WebViewHost` + 遮罩; `HomeViewModel` 决定什么时候显示谁
+- `Controls/MacWebViewHost.cs` -- macOS 的 `NativeControlHost` 和 AOT 兼容托管回调
+- `Native/macOS/WebViewBridge.m` -- WKWebView 的 Objective-C 桥接，通过 C ABI 与托管宿主交互
 
 ## 为什么不用 Microsoft.Web.WebView2.Core
 
@@ -42,8 +46,8 @@ COM 接口用 .NET 8+ 的源生成互操作 (`[GeneratedComInterface]` / `[Gener
 
 - `WebView2Runtime.IsAvailable` 调 `GetAvailableCoreWebView2BrowserVersionString`: 非 Windows / 没装 Evergreen 运行时 /
   加载器缺失都为 false. Win11 自带运行时; Win10 绝大多数随 Edge 装好; Win7/8 只有 109 版运行时.
-- 不可用时 `HomeViewModel.WebViewSupported=false`: 遮罩显示 "未安装 WebView2 运行时" + 安装按钮
-  (`WebView2Runtime.InstallerUrl`, 微软固定的 Evergreen 引导包链接) + "在浏览器中打开". 非 Windows 直接只有浏览器打开.
+- Windows 不可用时 `HomeViewModel.WebViewSupported=false`: 遮罩显示 "未安装 WebView2 运行时" + 安装按钮
+  (`WebView2Runtime.InstallerUrl`, 微软固定的 Evergreen 引导包链接) + "在浏览器中打开". macOS 使用 WKWebView，其他平台回退到浏览器打开.
 - 初始化中途失败 (`InitializationFailed`) 同样回退到浏览器打开, 并把异常信息显示在遮罩上.
 - 用户数据 (cookie / 缓存, 含 WebUI 的登录 cookie) 在 `data/webview2/` (工作目录下), 便携部署一起带走.
 
@@ -140,3 +144,34 @@ WebUI 把统一网关登录存在 cookie `webui_token_<端口>` (FE `utils/api.t
 密码改了下次导航就跟上. 还没设密码 (文件不存在 / 为空) 时不预置, WebUI 照常让用户设. 设 cookie 失败只记警告, 照常导航.
 cookie 值不进日志. 安全上没有新增暴露面: 桌面端本来就能读这个文件; 只是桌面端窗口里打开 WebUI 不再问密码, 普通浏览器访问照旧要密码.
 `Reload` 不重新预置 (cookie 已在库里). 另见 doc/llbot-webui.md 的备用端口 (`webui_fallback_port`), 端口稳定也让 localStorage 里的其他状态不丢.
+
+## macOS WKWebView
+
+WKWebView 是系统 WebKit 控件，不需要安装 WebView2 或单独分发浏览器。Avalonia 的 `NativeControlHost`
+承载一个 NSView 容器，容器中的 WKWebView 随宿主尺寸自动布局。关闭页面时释放 WKWebView，保留容器，
+再次打开时重新创建并导航；切换到设置或日志页时隐藏原生视图，避免盖住 Avalonia 页面。
+
+- 登录 cookie 复用 `HomeViewModel.WebUiLoginCookie`，通过 `WKHTTPCookieStore` 写入完成后才导航。
+  异步回调检查当前导航与视图生命周期，关闭、重新打开或切换地址后的旧回调不会继续加载旧页面。
+- 使用持久化 `WKWebsiteDataStore` 保存 cookie 和网页数据；它由 WebKit 管理，不使用 Windows 的 `data/webview2/`。
+- NSAppearance 跟随桌面主题，并在文档开始时把 `llbot-theme` 恢复为 `auto`，使 `prefers-color-scheme` 生效。
+- 新窗口外链交给系统浏览器，仅允许 HTTP/HTTPS；导航失败和 Web 内容进程异常会回报桌面宿主。
+- 后台模式隐藏视图，并在支持的 macOS 版本暂停媒体播放。WebKit 自己管理后台页面调度，
+  这里不承诺与 Windows `TrySuspend` 相同的 JavaScript 冻结行为。
+
+### 构建与发布
+
+需要 macOS 和 Xcode Command Line Tools（`xcode-select --install`），支持 `osx-arm64` 和 `osx-x64`：
+
+- `dotnet build` / `dotnet run` 调用 `xcrun clang`，把 Objective-C 桥接编译成
+  `obj/<配置>/<TFM>/<可选 RID>/native/<架构>/WebViewBridge.o` 与 `libLuckyLilliaWebView.dylib`。
+  动态库自动复制到输出目录，普通非 AOT 发布也会带上它。编译使用 ARC、Blocks 和 10.15 部署目标
+  （arm64 的系统最低版本由 Apple 工具链提升到 11.0），较新的 WebKit API 在原生代码中做可用性检查。
+- NativeAOT 发布用 `DirectPInvoke=LuckyLilliaWebView`，将同一 `.o` 和 Cocoa/WebKit 框架链接到主程序，
+  不依赖额外的桥接动态库。现有 `.app` 打包脚本可直接使用。
+- Windows、Linux 宿主和非 macOS RID 不运行原生桥接编译，不影响原来的 WebView2 发布路径。
+- `.app` 的 Info.plist 设置 `NSAppTransportSecurity/NSAllowsLocalNetworking=true`，用于访问本机 LLBot，
+  不放开所有远程 HTTP 请求。
+
+调试时检查日志中的 WKWebView 初始化、导航完成和错误记录。修改原生桥接后需要重新构建，
+并退出旧的桌面进程后再启动，才能加载新动态库。

@@ -153,8 +153,8 @@
         </Border>
 
         <Panel Grid.Row="1">
-            <!-- 原生 HWND 永远盖在 Avalonia 内容上面, 所以显示遮罩时必须隐藏它 -->
-            <controls:WebView2Host x:Name="WebView"
+            <!-- 原生浏览器盖在 Avalonia 内容上面, 所以显示遮罩时必须隐藏它 -->
+            <controls:WebViewHost x:Name="WebView"
                                    Source="{Binding WebUiUrl}"
                                    IsClosed="{Binding IsWebUiClosed}"
                                    IsVisible="{Binding ShowWebView}"/>

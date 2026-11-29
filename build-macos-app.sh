@@ -13,7 +13,10 @@ fi
 
 APP_NAME="LuckyLilliaDesktop"
 RID="osx-$ARCH"
-VERSION="2.5.0"
+if ! VERSION=$(dotnet msbuild "$APP_NAME.csproj" -nologo -getProperty:Version); then
+    echo "错误: 无法读取项目版本"
+    exit 1
+fi
 
 echo "========================================="
 echo "构建 macOS .app 应用程序包"
@@ -75,6 +78,11 @@ cat > "$APP_DIR/Contents/Info.plist" << EOF
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>
     <true/>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
 </dict>
 </plist>
 EOF

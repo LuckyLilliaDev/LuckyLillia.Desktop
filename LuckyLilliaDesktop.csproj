@@ -13,7 +13,7 @@
     <Product>Lucky Lillia Desktop</Product>
     <AssemblyTitle>Lucky Lillia Desktop</AssemblyTitle>
     <Description>幸运莉莉娅桌面端</Description>
-    <Version>4.0.0</Version>
+    <Version>4.0.1</Version>
     <LangVersion>14</LangVersion>
     <!-- Utils/WebView2 的 [GeneratedComInterface] 生成代码需要 unsafe -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -73,4 +73,40 @@
     <NativeLibrary Include="$(PkgMicrosoft_Web_WebView2)\build\native\x64\WebView2LoaderStatic.lib" />
     <LinkerArg Include="version.lib" />
   </ItemGroup>
+
+  <!-- WKWebView 由系统 WebKit 提供. Debug 使用薄的 Objective-C 动态桥接, AOT 发布把相同对象文件链接进主程序.
+       路径在 target 内求值, 此时 SDK 已给 IntermediateOutputPath 加上 Configuration / TFM / RID. -->
+  <Target Name="ConfigureMacOSWebView" BeforeTargets="AssignTargetPaths"
+          Condition="$([MSBuild]::IsOSPlatform('OSX')) and ('$(RuntimeIdentifier)' == '' or '$(RuntimeIdentifier)' == 'osx-arm64' or '$(RuntimeIdentifier)' == 'osx-x64')">
+    <PropertyGroup>
+      <_MacOSWebViewArch>x86_64</_MacOSWebViewArch>
+      <_MacOSWebViewArch Condition="'$(RuntimeIdentifier)' == 'osx-arm64' or ('$(RuntimeIdentifier)' == '' and '$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64')">arm64</_MacOSWebViewArch>
+      <_MacOSWebViewDir>$(IntermediateOutputPath)native/$(_MacOSWebViewArch)/</_MacOSWebViewDir>
+      <_MacOSWebViewObject>$(_MacOSWebViewDir)WebViewBridge.o</_MacOSWebViewObject>
+      <_MacOSWebViewLibrary>$(_MacOSWebViewDir)libLuckyLilliaWebView.dylib</_MacOSWebViewLibrary>
+    </PropertyGroup>
+    <ItemGroup>
+      <None Include="$(_MacOSWebViewLibrary)" Link="libLuckyLilliaWebView.dylib"
+            TargetPath="libLuckyLilliaWebView.dylib" CopyToOutputDirectory="PreserveNewest">
+        <CopyToPublishDirectory Condition="'$(PublishAot)' != 'true'">PreserveNewest</CopyToPublishDirectory>
+        <CopyToPublishDirectory Condition="'$(PublishAot)' == 'true'">Never</CopyToPublishDirectory>
+      </None>
+      <FileWrites Include="$(_MacOSWebViewObject);$(_MacOSWebViewLibrary)" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(PublishAot)' == 'true'">
+      <DirectPInvoke Include="LuckyLilliaWebView" />
+      <NativeLibrary Include="$(_MacOSWebViewObject)" />
+      <LinkerArg Include="-framework Cocoa" />
+      <LinkerArg Include="-framework WebKit" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="BuildMacOSWebView" BeforeTargets="CoreCompile" DependsOnTargets="ConfigureMacOSWebView"
+          Condition="$([MSBuild]::IsOSPlatform('OSX')) and ('$(RuntimeIdentifier)' == '' or '$(RuntimeIdentifier)' == 'osx-arm64' or '$(RuntimeIdentifier)' == 'osx-x64') and '$(DesignTimeBuild)' != 'true'"
+          Inputs="$(MSBuildProjectDirectory)/Native/macOS/WebViewBridge.m;$(MSBuildProjectDirectory)/Native/macOS/WebViewBridge.h;$(MSBuildProjectFullPath)"
+          Outputs="$(_MacOSWebViewObject);$(_MacOSWebViewLibrary)">
+    <MakeDir Directories="$(_MacOSWebViewDir)" />
+    <Exec Command="xcrun --sdk macosx clang -fobjc-arc -fblocks -arch $(_MacOSWebViewArch) -mmacosx-version-min=10.15 -c &quot;$(MSBuildProjectDirectory)/Native/macOS/WebViewBridge.m&quot; -o &quot;$(_MacOSWebViewObject)&quot;" />
+    <Exec Command="xcrun --sdk macosx clang -dynamiclib -arch $(_MacOSWebViewArch) -mmacosx-version-min=10.15 -framework Cocoa -framework WebKit -install_name @rpath/libLuckyLilliaWebView.dylib &quot;$(_MacOSWebViewObject)&quot; -o &quot;$(_MacOSWebViewLibrary)&quot;" />
+  </Target>
 </Project>
