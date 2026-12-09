@@ -276,18 +276,20 @@ public class DownloadService : IDownloadService
                     newExePath, new FileInfo(newExePath).Length);
             }
 
-            var currentExe = GetCurrentExePath();
-            if (string.IsNullOrEmpty(currentExe))
+            var runningExe = GetCurrentExePath();
+            var targetExe = GetUpdateTargetExePath(runningExe);
+            if (string.IsNullOrEmpty(runningExe) || string.IsNullOrEmpty(targetExe))
             {
                 Directory.Delete(tempDir, true);
                 return new AppUpdateResult { Success = false, Error = "无法获取当前程序路径" };
             }
-            _logger.LogInformation("当前程序路径: {CurrentExe}, 新版本路径: {NewExe}", currentExe, newExePath);
+            _logger.LogInformation("当前运行程序: {RunningExe}, 更新目标: {TargetExe}, 新版本路径: {NewExe}",
+                runningExe, targetExe, newExePath);
 
             var currentPid = Environment.ProcessId;
             _logger.LogInformation("当前PID: {Pid}, tempDir: {TempDir}", currentPid, tempDir);
 
-            var scriptPath = CreateUpdateScript(newExePath, currentExe, currentPid, tempDir);
+            var scriptPath = CreateUpdateScript(newExePath, targetExe, runningExe, currentPid, tempDir);
 
             _logger.LogInformation("更新脚本已生成: {Script}", scriptPath);
 
@@ -310,40 +312,42 @@ public class DownloadService : IDownloadService
         }
     }
 
-    private string CreateUpdateScript(string newExePath, string currentExePath, int currentPid, string tempDir)
+    private string CreateUpdateScript(string newExePath, string targetExePath, string runningExePath, int currentPid, string tempDir)
     {
         if (PlatformHelper.IsWindows)
         {
-            return CreateWindowsUpdateScript(newExePath, currentExePath, currentPid, tempDir);
+            return CreateWindowsUpdateScript(newExePath, targetExePath, runningExePath, currentPid, tempDir);
         }
         else
         {
-            return CreateUnixUpdateScript(newExePath, currentExePath, currentPid, tempDir);
+            return CreateUnixUpdateScript(newExePath, targetExePath, currentPid, tempDir);
         }
     }
 
-    private string CreateWindowsUpdateScript(string newExePath, string currentExePath, int currentPid, string tempDir)
+    private string CreateWindowsUpdateScript(string newExePath, string targetExePath, string runningExePath, int currentPid, string tempDir)
     {
-        var currentDir = Path.GetDirectoryName(currentExePath)!;
-        var currentExeName = Path.GetFileName(currentExePath);
+        var targetDir = Path.GetDirectoryName(targetExePath)!;
+        var targetExeName = Path.GetFileName(targetExePath);
         var scriptPath = Path.Combine(tempDir, "_update.bat");
-        var logFile = Path.Combine(currentDir, "_update.log");
+        var logFile = Path.Combine(targetDir, "_update.log");
 
         var scriptContent = $"""
             @echo off
             chcp 65001 >nul
 
-            set "CURRENT_DIR={currentDir}"
-            set "CURRENT_EXE={currentExePath}"
+            set "TARGET_DIR={targetDir}"
+            set "TARGET_EXE={targetExePath}"
+            set "RUNNING_EXE={runningExePath}"
             set "NEW_EXE={newExePath}"
-            set "CURRENT_EXE_NAME={currentExeName}"
+            set "TARGET_EXE_NAME={targetExeName}"
             set "TEMP_DIR={tempDir}"
             set "LOG_FILE={logFile}"
 
-            cd /d "%CURRENT_DIR%"
+            cd /d "%TARGET_DIR%"
             echo [%date% %time%] ====== 开始更新 ====== >> "%LOG_FILE%"
             echo [%date% %time%] PID={currentPid} >> "%LOG_FILE%"
-            echo [%date% %time%] CURRENT_EXE=%CURRENT_EXE% >> "%LOG_FILE%"
+            echo [%date% %time%] TARGET_EXE=%TARGET_EXE% >> "%LOG_FILE%"
+            echo [%date% %time%] RUNNING_EXE=%RUNNING_EXE% >> "%LOG_FILE%"
             echo [%date% %time%] NEW_EXE=%NEW_EXE% >> "%LOG_FILE%"
             echo [%date% %time%] TEMP_DIR=%TEMP_DIR% >> "%LOG_FILE%"
             echo 正在更新应用程序，请稍候...
@@ -376,46 +380,56 @@ public class DownloadService : IDownloadService
 
             :do_update
             echo [%date% %time%] 程序已退出，开始更新 >> "%LOG_FILE%"
+            timeout /t 1 /nobreak >nul
 
             echo 正在备份旧版本...
-            if exist "%CURRENT_EXE%.bak" del /f /q "%CURRENT_EXE%.bak"
-            if exist "%CURRENT_EXE%" (
-                move /y "%CURRENT_EXE%" "%CURRENT_EXE%.bak"
+            if exist "%TARGET_EXE%.bak" del /f /q "%TARGET_EXE%.bak"
+            if exist "%TARGET_EXE%" (
+                move /y "%TARGET_EXE%" "%TARGET_EXE%.bak"
+                if errorlevel 1 (
+                    echo [%date% %time%] 备份失败，等待重试... >> "%LOG_FILE%"
+                    timeout /t 2 /nobreak >nul
+                    move /y "%TARGET_EXE%" "%TARGET_EXE%.bak"
+                )
                 echo [%date% %time%] 备份完成 >> "%LOG_FILE%"
             ) else (
                 echo [%date% %time%] 旧版本不存在，跳过备份 >> "%LOG_FILE%"
             )
 
             echo 正在安装新版本...
-            copy /y "%NEW_EXE%" "%CURRENT_EXE%"
+            copy /y "%NEW_EXE%" "%TARGET_EXE%"
 
             if errorlevel 1 (
                 echo [%date% %time%] copy 失败，errorlevel=%errorlevel% >> "%LOG_FILE%"
                 echo 更新失败，正在恢复旧版本...
-                if exist "%CURRENT_EXE%.bak" move /y "%CURRENT_EXE%.bak" "%CURRENT_EXE%"
+                if exist "%TARGET_EXE%.bak" move /y "%TARGET_EXE%.bak" "%TARGET_EXE%"
                 pause
                 exit /b 1
             )
 
             echo [%date% %time%] copy 成功 >> "%LOG_FILE%"
 
-            if not exist "%CURRENT_EXE%" (
+            if not exist "%TARGET_EXE%" (
                 echo [%date% %time%] 错误: copy 后目标文件不存在 >> "%LOG_FILE%"
                 echo 更新失败，文件未写入
-                if exist "%CURRENT_EXE%.bak" move /y "%CURRENT_EXE%.bak" "%CURRENT_EXE%"
+                if exist "%TARGET_EXE%.bak" move /y "%TARGET_EXE%.bak" "%TARGET_EXE%"
                 pause
                 exit /b 1
             )
 
-            for %%A in ("%CURRENT_EXE%") do echo [%date% %time%] 新文件大小: %%~zA bytes >> "%LOG_FILE%"
+            if /I not "%RUNNING_EXE%"=="%TARGET_EXE%" (
+                if exist "%RUNNING_EXE%" del /f /q "%RUNNING_EXE%" >nul 2>&1
+            )
+
+            for %%A in ("%TARGET_EXE%") do echo [%date% %time%] 新文件大小: %%~zA bytes >> "%LOG_FILE%"
 
             echo.
             echo 更新完成！正在启动新版本...
             timeout /t 2 /nobreak >nul
 
-            cd /d "%CURRENT_DIR%"
-            echo [%date% %time%] 启动: %CURRENT_EXE_NAME% >> "%LOG_FILE%"
-            start "" "%CURRENT_EXE_NAME%"
+            cd /d "%TARGET_DIR%"
+            echo [%date% %time%] 启动: %TARGET_EXE% >> "%LOG_FILE%"
+            start "" /D "%TARGET_DIR%" "%TARGET_EXE%"
 
             if errorlevel 1 (
                 echo [%date% %time%] start 失败，errorlevel=%errorlevel% >> "%LOG_FILE%"
@@ -430,8 +444,10 @@ public class DownloadService : IDownloadService
             (goto) 2>nul & rmdir /s /q "%TEMP_DIR%" 2>nul
             """;
 
-        // .bat 在 cmd.exe 下对 UTF-8 无 BOM 的解析不稳定；脚本包含中文，使用 BOM 更兼容
-        File.WriteAllText(scriptPath, scriptContent, new System.Text.UTF8Encoding(true));
+        // cmd.exe 解析 UTF-8 .bat 时必须使用 CRLF 且不能带 BOM：
+        // BOM 会破坏首行 @echo off，LF 在 chcp 65001 下会导致批处理按字节回溯偏移错位并直接报语法错误退出。
+        var normalizedScript = scriptContent.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n";
+        File.WriteAllText(scriptPath, normalizedScript, new System.Text.UTF8Encoding(false));
         _logger.LogInformation("更新脚本已生成: {Path}, 日志文件: {LogFile}", scriptPath, logFile);
         return scriptPath;
     }
@@ -567,7 +583,8 @@ public class DownloadService : IDownloadService
             rm -rf "$TEMP_DIR" 2>/dev/null || true
             """;
 
-        File.WriteAllText(scriptPath, scriptContent, new System.Text.UTF8Encoding(false));
+        var normalizedScript = scriptContent.Replace("\r\n", "\n") + "\n";
+        File.WriteAllText(scriptPath, normalizedScript, new System.Text.UTF8Encoding(false));
 
         // 添加执行权限
         if (PlatformHelper.IsMacOS || PlatformHelper.IsLinux)
@@ -610,6 +627,20 @@ public class DownloadService : IDownloadService
 
         var exePath = Path.Combine(AppContext.BaseDirectory, assemblyName + PlatformHelper.ExecutableExtension);
         return File.Exists(exePath) ? exePath : null;
+    }
+
+    /// <summary>
+    /// Windows 下若当前进程是从 &lt;root&gt;\bin\&lt;random&gt;.exe 运行的，更新目标应是根目录的源入口 exe，
+    /// 更新完成后重启源入口，由它重新生成新版本的 bin\&lt;random&gt;.exe。
+    /// </summary>
+    private static string? GetUpdateTargetExePath(string? runningExe)
+    {
+        if (PlatformHelper.IsWindows)
+        {
+            var entry = AppIdentity.GetEntryExecutablePath();
+            if (!string.IsNullOrEmpty(entry)) return entry;
+        }
+        return runningExe;
     }
 
 

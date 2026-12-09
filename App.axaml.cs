@@ -21,6 +21,7 @@ public partial class App : Application
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
+        UpdateTrayToolTip(AppIdentity.TrayDisplayName);
         ConfigureServices();
         
         // 注册进程退出事件，确保清理子进程
@@ -236,6 +237,17 @@ public partial class App : Application
             }
         }
         catch { }
+    }
+
+    public void UpdateTrayToolTip(string displayName)
+    {
+        var tooltip = string.IsNullOrWhiteSpace(displayName) ? Constants.AppDisplayName : displayName;
+        var icons = TrayIcon.GetIcons(this);
+        if (icons == null) return;
+        foreach (var icon in icons)
+        {
+            icon.ToolTipText = tooltip;
+        }
     }
 
     private void ShowMainWindow()

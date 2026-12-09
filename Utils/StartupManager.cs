@@ -16,7 +16,7 @@ public static class StartupManager
     private const string StartupValueName = "LuckyLilliaDesktop";
     private const int MaxStartupCommandLength = 260;
     private static readonly string[] KnownExecutableNames =
-        ["LuckyLilliaDesktop.exe", "lucky-lillia-desktop.exe", "LuckyLillia.exe"];
+        ["llbot.exe", "LuckyLilliaDesktop.exe", "lucky-lillia-desktop.exe", "LuckyLillia.exe"];
     private static readonly object SyncRoot = new();
 
     internal const string StartupDelayArgument = "--startup-delay=5";
@@ -318,7 +318,8 @@ public static class StartupManager
 
     private static bool TryGetCurrentExecutablePath(out string executablePath, out string errorMessage)
     {
-        executablePath = Environment.ProcessPath ?? string.Empty;
+        // 开机自启始终指向根目录源入口 exe，由它每次开机生成新的 bin\<random>.exe
+        executablePath = AppIdentity.GetEntryExecutablePath() ?? Environment.ProcessPath ?? string.Empty;
         if (string.IsNullOrWhiteSpace(executablePath) || !File.Exists(executablePath))
         {
             errorMessage = "无法获取当前程序的可执行文件路径。";

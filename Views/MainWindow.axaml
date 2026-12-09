@@ -7,7 +7,7 @@
         mc:Ignorable="d" d:DesignWidth="900" d:DesignHeight="600"
         x:Class="LuckyLilliaDesktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Title="{Binding Title}"
+        Title=""
         Icon="avares://LuckyLilliaDesktop/Assets/Icons/icon.ico"
          Width="960" Height="640"
          MinWidth="880" MinHeight="560"

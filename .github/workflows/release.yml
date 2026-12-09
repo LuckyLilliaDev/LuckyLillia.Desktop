@@ -42,10 +42,10 @@ jobs:
           (Get-Item .\artifacts\publish-win-x64-aot\LuckyLilliaDesktop.exe).Length / 1MB
 
       - name: Rename exe
-        run: Rename-Item -Path .\artifacts\publish-win-x64-aot\LuckyLilliaDesktop.exe -NewName lucky-lillia-desktop.exe
+        run: Rename-Item -Path .\artifacts\publish-win-x64-aot\LuckyLilliaDesktop.exe -NewName LuckyLillia.exe
 
       - name: Compress to zip
-        run: Compress-Archive -Path .\artifacts\publish-win-x64-aot\lucky-lillia-desktop.exe -DestinationPath lucky-lillia-desktop-win-x64.zip
+        run: Compress-Archive -Path .\artifacts\publish-win-x64-aot\LuckyLillia.exe -DestinationPath lucky-lillia-desktop-win-x64.zip
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -74,7 +74,7 @@ jobs:
             if (npm view "$name@$version" version 2>$null) { Write-Host "$name@$version is already on npm"; continue }
             Remove-Item package -Recurse -Force -ErrorAction SilentlyContinue
             New-Item -ItemType Directory package | Out-Null
-            Copy-Item .\artifacts\publish-win-x64-aot\lucky-lillia-desktop.exe package\
+            Copy-Item .\artifacts\publish-win-x64-aot\LuckyLillia.exe package\
             @{ name = $name; version = $version; repository = @{ type = 'git'; url = 'https://github.com/LuckyLilliaDev/LuckyLillia.Desktop' } } |
               ConvertTo-Json | Out-File -FilePath package\package.json -Encoding utf8
             tar -czf desktop.tgz package

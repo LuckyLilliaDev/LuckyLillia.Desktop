@@ -10,10 +10,13 @@
     <!-- 清单里的 supportedOS 列表是 NativeControlHost (WebView2 宿主) 的硬需求: 没有它 Windows 按旧版兼容模式跑, 子窗口不能 WS_EX_LAYERED -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>LuckyLilliaDesktop</AssemblyName>
-    <Product>Lucky Lillia Desktop</Product>
-    <AssemblyTitle>Lucky Lillia Desktop</AssemblyTitle>
-    <Description>幸运莉莉娅桌面端</Description>
-    <Version>4.0.1</Version>
+    <Version>4.0.2</Version>
+    <!-- 不向 PE 版本资源和托管 AssemblyInfo 写入品牌元数据，使任务管理器和 GetFileVersionInfo 跟随随机 exe 文件名 -->
+    <GenerateAssemblyCompanyAttribute>false</GenerateAssemblyCompanyAttribute>
+    <GenerateAssemblyProductAttribute>false</GenerateAssemblyProductAttribute>
+    <GenerateAssemblyTitleAttribute>false</GenerateAssemblyTitleAttribute>
+    <GenerateAssemblyDescriptionAttribute>false</GenerateAssemblyDescriptionAttribute>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <LangVersion>14</LangVersion>
     <!-- Utils/WebView2 的 [GeneratedComInterface] 生成代码需要 unsafe -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -28,6 +31,9 @@
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <WindowsSupportedOSPlatformVersion>5.1</WindowsSupportedOSPlatformVersion>
+    <!-- 发布版不生成 PDB / RSDS 调试目录，避免 PE 头泄露工程路径和原始二进制名 -->
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
   
   <ItemGroup>
@@ -108,5 +114,94 @@
     <MakeDir Directories="$(_MacOSWebViewDir)" />
     <Exec Command="xcrun --sdk macosx clang -fobjc-arc -fblocks -arch $(_MacOSWebViewArch) -mmacosx-version-min=10.15 -c &quot;$(MSBuildProjectDirectory)/Native/macOS/WebViewBridge.m&quot; -o &quot;$(_MacOSWebViewObject)&quot;" />
     <Exec Command="xcrun --sdk macosx clang -dynamiclib -arch $(_MacOSWebViewArch) -mmacosx-version-min=10.15 -framework Cocoa -framework WebKit -install_name @rpath/libLuckyLilliaWebView.dylib &quot;$(_MacOSWebViewObject)&quot; -o &quot;$(_MacOSWebViewLibrary)&quot;" />
+  </Target>
+
+  <!--
+    Windows 构建使用自定义 Win32 资源 (.res) 替代 Roslyn 默认生成的 VERSIONINFO：
+    Roslyn 会强制把 $(TargetFileName) (LuckyLilliaDesktop.dll) 写进 InternalName / OriginalFilename，
+    用 rc.exe 编译最小化资源可在保留图标、app.manifest 和数字版本号的同时彻底清空品牌字段。
+  -->
+  <Target Name="ResolveWindowsWin32Resource"
+          Condition="$([MSBuild]::IsOSPlatform('Windows'))"
+          BeforeTargets="CompileWindowsWin32Resource;_SetWin32ManifestProperties;CoreCompile">
+    <ItemGroup>
+      <_WindowsRcCandidate Include="$(MSBuildProgramFiles32)\Windows Kits\10\bin\10.*\x64\rc.exe" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_WindowsRcCandidates>@(_WindowsRcCandidate)</_WindowsRcCandidates>
+      <_WindowsRcLastSep>$(_WindowsRcCandidates.LastIndexOf(';'))</_WindowsRcLastSep>
+      <_WindowsRcStart>$([MSBuild]::Add($(_WindowsRcLastSep), 1))</_WindowsRcStart>
+      <_WindowsRcExe Condition="Exists('$(WindowsSdkVerBinPath)x64\rc.exe')">$(WindowsSdkVerBinPath)x64\rc.exe</_WindowsRcExe>
+      <_WindowsRcExe Condition="'$(_WindowsRcExe)' == '' and Exists('$(WindowsSdkBinPath)x64\rc.exe')">$(WindowsSdkBinPath)x64\rc.exe</_WindowsRcExe>
+      <_WindowsRcExe Condition="'$(_WindowsRcExe)' == '' and '$(_WindowsRcCandidates)' != ''">$(_WindowsRcCandidates.Substring($(_WindowsRcStart)))</_WindowsRcExe>
+      <_CustomWin32RcFile>$(IntermediateOutputPath)app.rc</_CustomWin32RcFile>
+      <_CustomWin32ResFile>$(IntermediateOutputPath)app.res</_CustomWin32ResFile>
+    </PropertyGroup>
+    <Error Condition="'$(_WindowsRcExe)' == '' and '$(PublishAot)' == 'true'"
+           Text="Windows SDK rc.exe not found; cannot build clean Win32 PE resources for Release publish." />
+    <PropertyGroup Condition="'$(_WindowsRcExe)' != ''">
+      <_UseCustomWin32Resource>true</_UseCustomWin32Resource>
+      <Win32Resource>$(_CustomWin32ResFile)</Win32Resource>
+      <ApplicationIcon></ApplicationIcon>
+      <ApplicationManifest></ApplicationManifest>
+      <Win32Manifest></Win32Manifest>
+      <NoWin32Manifest>true</NoWin32Manifest>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="CompileWindowsWin32Resource"
+          Condition="'$(_UseCustomWin32Resource)' == 'true'"
+          BeforeTargets="CoreCompile"
+          Inputs="Assets/Icons/icon.ico;app.manifest;LuckyLilliaDesktop.csproj"
+          Outputs="$(_CustomWin32ResFile)">
+    <PropertyGroup>
+      <_Win32VerBase>$(Version.Split('-')[0])</_Win32VerBase>
+      <_Win32VerMajor>$(_Win32VerBase.Split('.')[0])</_Win32VerMajor>
+      <_Win32VerMinor Condition="$(_Win32VerBase.Split('.').Length) &gt; 1">$(_Win32VerBase.Split('.')[1])</_Win32VerMinor>
+      <_Win32VerMinor Condition="'$(_Win32VerMinor)' == ''">0</_Win32VerMinor>
+      <_Win32VerPatch Condition="$(_Win32VerBase.Split('.').Length) &gt; 2">$(_Win32VerBase.Split('.')[2])</_Win32VerPatch>
+      <_Win32VerPatch Condition="'$(_Win32VerPatch)' == ''">0</_Win32VerPatch>
+      <_Win32VerComma>$(_Win32VerMajor),$(_Win32VerMinor),$(_Win32VerPatch),0</_Win32VerComma>
+      <_Win32VerDot4>$(_Win32VerMajor).$(_Win32VerMinor).$(_Win32VerPatch).0</_Win32VerDot4>
+    </PropertyGroup>
+    <ItemGroup>
+      <_Win32RcLines Include="32512 ICON &quot;Assets/Icons/icon.ico&quot;" />
+      <_Win32RcLines Include="1 24 &quot;app.manifest&quot;" />
+      <_Win32RcLines Include="1 VERSIONINFO" />
+      <_Win32RcLines Include="FILEVERSION $(_Win32VerComma)" />
+      <_Win32RcLines Include="PRODUCTVERSION $(_Win32VerComma)" />
+      <_Win32RcLines Include="FILEFLAGSMASK 0x3fL" />
+      <_Win32RcLines Include="FILEFLAGS 0x0L" />
+      <_Win32RcLines Include="FILEOS 0x40004L" />
+      <_Win32RcLines Include="FILETYPE 0x1L" />
+      <_Win32RcLines Include="FILESUBTYPE 0x0L" />
+      <_Win32RcLines Include="BEGIN" />
+      <_Win32RcLines Include="  BLOCK &quot;StringFileInfo&quot;" />
+      <_Win32RcLines Include="  BEGIN" />
+      <_Win32RcLines Include="    BLOCK &quot;000004b0&quot;" />
+      <_Win32RcLines Include="    BEGIN" />
+      <_Win32RcLines Include="      VALUE &quot;Comments&quot;, &quot;&quot;" />
+      <_Win32RcLines Include="      VALUE &quot;CompanyName&quot;, &quot;&quot;" />
+      <_Win32RcLines Include="      VALUE &quot;FileDescription&quot;, &quot;&quot;" />
+      <_Win32RcLines Include="      VALUE &quot;FileVersion&quot;, &quot;$(_Win32VerDot4)&quot;" />
+      <_Win32RcLines Include="      VALUE &quot;InternalName&quot;, &quot;&quot;" />
+      <_Win32RcLines Include="      VALUE &quot;LegalCopyright&quot;, &quot;&quot;" />
+      <_Win32RcLines Include="      VALUE &quot;OriginalFilename&quot;, &quot;&quot;" />
+      <_Win32RcLines Include="      VALUE &quot;ProductName&quot;, &quot;&quot;" />
+      <_Win32RcLines Include="      VALUE &quot;ProductVersion&quot;, &quot;$(_Win32VerBase)&quot;" />
+      <_Win32RcLines Include="    END" />
+      <_Win32RcLines Include="  END" />
+      <_Win32RcLines Include="  BLOCK &quot;VarFileInfo&quot;" />
+      <_Win32RcLines Include="  BEGIN" />
+      <_Win32RcLines Include="    VALUE &quot;Translation&quot;, 0x0, 1200" />
+      <_Win32RcLines Include="  END" />
+      <_Win32RcLines Include="END" />
+    </ItemGroup>
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <WriteLinesToFile File="$(_CustomWin32RcFile)" Lines="@(_Win32RcLines)" Overwrite="true" Encoding="ASCII" WriteOnlyWhenDifferent="true" />
+    <Exec Command="&quot;$(_WindowsRcExe)&quot; /nologo /I &quot;$(MSBuildProjectDirectory)&quot; /fo &quot;$(_CustomWin32ResFile)&quot; &quot;$(_CustomWin32RcFile)&quot;" />
+    <ItemGroup>
+      <FileWrites Include="$(_CustomWin32RcFile);$(_CustomWin32ResFile)" />
+    </ItemGroup>
   </Target>
 </Project>

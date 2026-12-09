@@ -14,9 +14,9 @@ class Program
     {
         try
         {
-            // 统一进程名为品牌名 LuckyLillia.exe: 若以某些分发名启动, 改名后以新名字重启。
-            // 命中才改、改成固定品牌名, 非随机、非伪装系统进程; 任何失败都按原名继续, 不阻断启动。
-            MaybeNormalizeProcessName(args);
+            // Windows 下根目录源文件始终是固定入口: 每次启动在 bin/ 下通过硬链接(回退复制)
+            // 生成全新随机 .exe 并拉起它, 根目录入口立即退出; 任何失败都按原进程继续, 不阻断启动。
+            MaybeLaunchRandomizedFromBin(args);
 
             args = ApplyStartupDelay(args);
 
@@ -107,12 +107,14 @@ class Program
                 }
                 else
                 {
-                    Environment.CurrentDirectory = exeDir;
+                    // 若当前是从 <root>\bin\<random>.exe 启动，工作目录仍回落到 <root>
+                    Environment.CurrentDirectory = AppIdentity.ResolveAppRootDirectory(exeDir);
                 }
             }
 
-            // 工作目录已定, 现在才能读 app_settings.json 里的 dev
+            // 工作目录已定, 现在才能读 app_settings.json 里的 dev 与自定义身份
             DevMode.Initialize();
+            AppIdentity.Initialize();
 
             try
             {
@@ -133,60 +135,49 @@ class Program
         }
     }
 
-    // 归一化后的目标进程名 (品牌名)。
-    private const string BrandExeName = "LuckyLillia.exe";
-
-    // 命中即改名重启: 文件名(忽略大小写)包含任一关键字, 或完整等于某个分发名。
-    // 关键字用 Contains, 覆盖 llbot.exe / LLBot.exe / llbot-x64.exe 等一切带 llbot 的名字。
-    // 目标名 LuckyLillia.exe 与开发名 LuckyLilliaDesktop.exe 都不含 llbot, 不会被改 (也防重启死循环)。
-    private static readonly string[] NormalizeNameKeywords = { "llbot" };
-    private static readonly string[] NormalizeExactNames = { "lucky-lillia-desktop.exe" };
-
     /// <summary>
-    /// Windows 下把进程名统一成 <see cref="BrandExeName"/>: 运行中的 exe 允许 rename (不允许
-    /// delete), 同卷改名是元数据操作、不中断当前执行; 改完以新名字重启、原进程退出, 任务管理器/
-    /// 自启项即显示品牌名。仅在当前名命中关键字或分发名时动作 (该判断同时是
-    /// 防重启死循环的闸), 任何一步失败都静默回退、按原名正常启动。
+    /// Windows 下以根目录源文件为固定入口：每次启动在 bin/ 下生成一份全新随机 .exe（优先 NTFS 硬链接，
+    /// 0 额外体积、毫秒级，失败回退复制），清理上次遗留且未占用的旧随机 exe，传入 LL_LAUNCHER_EXE 后
+    /// 拉起新进程并退出当前入口进程。已在 bin/&lt;random&gt;.exe 中或处于开发态时直接返回。
     /// </summary>
-    private static void MaybeNormalizeProcessName(string[] args)
+    private static void MaybeLaunchRandomizedFromBin(string[] args)
     {
         if (!OperatingSystem.IsWindows()) return;
 
-        string exePath, dir, curName;
+        string exePath, rootDir, curName;
         try
         {
             exePath = Environment.ProcessPath ?? string.Empty;
             if (string.IsNullOrEmpty(exePath)) return;
-            dir = System.IO.Path.GetDirectoryName(exePath) ?? string.Empty;
+            rootDir = System.IO.Path.GetDirectoryName(exePath) ?? string.Empty;
             curName = System.IO.Path.GetFileName(exePath);
-            if (string.IsNullOrEmpty(dir)) return;
+            if (string.IsNullOrEmpty(rootDir)) return;
         }
         catch
         {
             return;
         }
 
-        var matched =
-            NormalizeNameKeywords.Any(k => curName.Contains(k, StringComparison.OrdinalIgnoreCase))
-            || NormalizeExactNames.Contains(curName, StringComparer.OrdinalIgnoreCase);
-        if (!matched) return;
+        if (!AppIdentity.ShouldLaunchViaBin(exePath)) return;
 
-        var targetPath = System.IO.Path.Combine(dir, BrandExeName);
-
+        var binDir = System.IO.Path.Combine(rootDir, "bin");
         try
         {
-            // 目标已存在 (上次改名残留): 未被占用则删; 被占用 (多半另一实例在跑) 则放弃改名。
-            if (System.IO.File.Exists(targetPath))
-            {
-                try { System.IO.File.Delete(targetPath); }
-                catch { return; }
-            }
-
-            System.IO.File.Move(exePath, targetPath);
+            // 同时确保 bin\llbot 存在，使 bin\<random>.exe 后续无需依赖环境变量也能可靠识别 <root>
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(binDir, "llbot"));
         }
         catch
         {
-            // 无写权限 (如装在 Program Files 且非管理员) 等: 不改名, 原名继续。
+            return;
+        }
+
+        AppIdentity.CleanupStaleBinExecutables(binDir);
+
+        var targetName = AppIdentity.GenerateRandomExeName(binDir, curName);
+        var targetPath = System.IO.Path.Combine(binDir, targetName);
+        if (!AppIdentity.TryMaterializeExecutable(exePath, targetPath))
+        {
+            // 无写权限 (如装在 Program Files 且非管理员) 等: 不跳板, 原进程继续。
             return;
         }
 
@@ -196,8 +187,9 @@ class Program
             {
                 FileName = targetPath,
                 UseShellExecute = false,
-                WorkingDirectory = dir,
+                WorkingDirectory = rootDir,
             };
+            psi.Environment[AppIdentity.LauncherExeEnvVar] = exePath;
             foreach (var a in args) psi.ArgumentList.Add(a);
 
             System.Diagnostics.Process.Start(psi);
@@ -205,7 +197,8 @@ class Program
         }
         catch
         {
-            // 重启失败: 文件已是品牌名, 下次启动即生效; 本次仍以当前进程正常启动, 不阻断。
+            // 拉起失败: 删掉刚建的副本，按原进程正常启动, 不阻断。
+            try { System.IO.File.Delete(targetPath); } catch { }
         }
     }
 

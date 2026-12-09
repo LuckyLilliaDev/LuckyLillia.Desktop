@@ -12,6 +12,7 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Styling;
+using LuckyLilliaDesktop.Utils;
 using LuckyLilliaDesktop.Utils.WebView2;
 using Serilog;
 
@@ -41,7 +42,6 @@ public sealed partial class WebView2Host : NativeControlHost, IEmbeddedWebView
     private const uint WS_CLIPSIBLINGS = 0x04000000;
     private const uint WM_SIZE = 0x0005;
     private const uint WM_SETFOCUS = 0x0007;
-    private const string WindowClassName = "LuckyLilliaWebView2Host";
 
     // WndProc 是静态的 UnmanagedCallersOnly 函数, 靠 HWND 找回实例 (只在 UI 线程访问)
     private static readonly Dictionary<nint, WebView2Host> Hosts = new();
@@ -249,7 +249,7 @@ public sealed partial class WebView2Host : NativeControlHost, IEmbeddedWebView
     private static unsafe void EnsureWindowClass()
     {
         if (_classRegistered) return;
-        _classNamePtr = Marshal.StringToHGlobalUni(WindowClassName);
+        _classNamePtr = Marshal.StringToHGlobalUni(AppIdentity.GetWebViewHostClassName());
         var wc = new Win32.WNDCLASSEXW
         {
             cbSize = (uint)sizeof(Win32.WNDCLASSEXW),
