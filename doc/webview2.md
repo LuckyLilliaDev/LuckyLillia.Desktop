@@ -97,18 +97,16 @@ WebUI 自己的主题 (`stores/themeStore.ts`) 有 light / dark / auto 三档, �
 嵌在桌面端里时主题以桌面端为准, 两步 (`Controls/WebView2Host.cs`):
 
 1. `ApplyColorScheme`: 把页面看到的 `prefers-color-scheme` 钉成桌面端当前主题 -- 初始化后、每次导航完成、`ActualThemeVariant`
-   变化时调 CDP `Emulation.setEmulatedMedia` (`{"features":[{"name":"prefers-color-scheme","value":"dark"}]}`).
+   变化时通过 `ICoreWebView2_13.get_Profile` 调 `ICoreWebView2Profile.put_PreferredColorScheme` (`DARK` / `LIGHT`).
    auto 档的页面会立刻跟着切 (store 监听了媒体查询的 change 事件), 含桌面端 "跟随系统" 时的系统切换.
-2. `InstallThemeFollowScript`: `AddScriptToExecuteOnDocumentCreated` 注入一段脚本, 每个文档的脚本跑起来之前把 `llbot-theme` 里的
-   `mode` 改回 `auto`. 不然用户在 WebUI 里手动选过亮 / 暗的实例 (或者端口漂移后继承了别的实例存的选择) 会无视第 1 步.
-   代价: 嵌入时 WebUI 自己的主题开关只在当前页面有效, 刷新就回到跟随桌面端.
+2. `InstallThemeFollowScript` + `WebMessageReceived`: `AddScriptToExecuteOnDocumentCreated` 注入一段脚本，既在文档启动前把 `llbot-theme` 的 `mode` 置回 `auto`（首屏跟随桌面端），又拦截页面对 `localStorage['llbot-theme']` 的写入——用户在 WebUI 里切 `light` / `dark` / `auto` 时通过 `window.chrome.webview.postMessage('llbot-theme:...')` 通知桌面端同步更新 `theme_mode`（`light` / `dark` / `system`）；反过来在桌面端切主题时通过 `ExecuteScript` 调 `window.__llbotDesktopApplyTheme(isDark)` 同步回页面并兜底切换 `.dark` 类，实现无回环双向同步。
 
 实测: 系统浅色、桌面端深色时, 新 origin 的实例 (没存过选择) 直接渲染成深色; 存过 dark 的 default 在桌面端切浅色后也跟着变浅.
 
-- 为什么用 CDP: `CallDevToolsProtocolMethod` 在 `ICoreWebView2` 基接口上就有. 正规做法 `ICoreWebView2Profile.PreferredColorScheme`
-  要先 QI 到 `ICoreWebView2_13` 拿 `get_Profile`, 手写 COM 得把 `ICoreWebView2_2` ~ `_13` 的全部方法按顺序声明出来才能占对 vtable 槽位,
-  目前没这个必要.
-- 模拟的媒体特性由 DevTools 会话保存, 跨导航保留; 导航完成后再设一次只是兜底.
+- 为什么不用 CDP `Emulation.setEmulatedMedia`: 早先曾用 CDP 模拟媒体特性来省去声明 `ICoreWebView2_4` ~ `_13`, 但打开 F12 时
+  DevTools 会话会重置 `Emulation.setEmulatedMedia` 模拟状态, 导致页面退回系统浅色主题且关掉 F12 后不会恢复.
+  改用浏览器 Profile 级的 `ICoreWebView2Profile.PreferredColorScheme` 后, 开/关 DevTools 均不影响主题, 原生滚动条和控件也能一并跟随;
+  仅当旧版 WebView2 运行时 QI 不到 `ICoreWebView2_13` 时回退到 CDP.
 
 ## 后台挂起与退出收尾
 

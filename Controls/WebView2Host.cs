@@ -68,12 +68,16 @@ public sealed partial class WebView2Host : NativeControlHost, IEmbeddedWebView
         if (hr < 0) Log.Warning("WebView2 Emulation.setEmulatedMedia 失败: 0x{Hr:X8}", hr);
     });
     private NewWindowRequestedHandler? _newWindowHandler;
+    private WebMessageReceivedHandler? _webMessageHandler;
     private long _navigationToken;
     private long _newWindowToken;
+    private long _webMessageToken;
+    private bool _suppressPageThemeSync;
     private Window? _window;
 
     public event EventHandler<WebViewNavigationCompletedEventArgs>? NavigationCompleted;
     public event EventHandler<Exception>? InitializationFailed;
+    public event EventHandler<string>? ThemeModeRequested;
 
     public string? Source
     {
@@ -107,6 +111,7 @@ public sealed partial class WebView2Host : NativeControlHost, IEmbeddedWebView
         {
             ApplyBackgroundColor();
             ApplyColorScheme();
+            if (!_suppressPageThemeSync) SyncThemeToPage();
         };
     }
 
@@ -163,13 +168,23 @@ public sealed partial class WebView2Host : NativeControlHost, IEmbeddedWebView
         base.OnAttachedToVisualTree(e);
         _window = e.Root as Window;
         if (_window != null) _window.PositionChanged += OnWindowPositionChanged;
+        if (Application.Current != null) Application.Current.PropertyChanged += OnApplicationPropertyChanged;
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         if (_window != null) _window.PositionChanged -= OnWindowPositionChanged;
         _window = null;
+        if (Application.Current != null) Application.Current.PropertyChanged -= OnApplicationPropertyChanged;
         base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnApplicationPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != Application.RequestedThemeVariantProperty) return;
+        ApplyBackgroundColor();
+        ApplyColorScheme();
+        if (!_suppressPageThemeSync) SyncThemeToPage();
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -350,6 +365,8 @@ public sealed partial class WebView2Host : NativeControlHost, IEmbeddedWebView
             core.add_NavigationCompleted(_navigationHandler, out _navigationToken);
             _newWindowHandler = new NewWindowRequestedHandler(OnNewWindowRequested);
             core.add_NewWindowRequested(_newWindowHandler, out _newWindowToken);
+            _webMessageHandler = new WebMessageReceivedHandler(OnWebMessageReceived);
+            core.add_WebMessageReceived(_webMessageHandler, out _webMessageToken);
 
             Log.Information("WebView2 控制器已就绪 (hwnd=0x{Hwnd:X})", hwnd);
             NavigateToSource();
@@ -439,33 +456,240 @@ public sealed partial class WebView2Host : NativeControlHost, IEmbeddedWebView
         catch (COMException ex) { Log.Warning(ex, "WebView2 put_Bounds 失败"); }
     }
 
-    // 让页面看到的 prefers-color-scheme 跟着桌面端主题走, WebUI 主题设成 "跟随系统" (默认) 的实例就和桌面端一起切;
-    // 在 WebUI 里手动选了亮 / 暗的实例不受影响. 用 CDP 的 Emulation.setEmulatedMedia 是因为它在 ICoreWebView2 基接口上就有,
-    // 正规的 ICoreWebView2Profile.PreferredColorScheme 要先把 ICoreWebView2_2 ~ _13 整条接口链声明出来 (见 doc/webview2.md).
+    private string GetDesiredWebThemeMode()
+    {
+        var requested = Application.Current?.RequestedThemeVariant;
+        if (requested == ThemeVariant.Dark) return "dark";
+        if (requested == ThemeVariant.Light) return "light";
+        return "auto";
+    }
+
+    private bool ResolveIsDark()
+    {
+        var requested = Application.Current?.RequestedThemeVariant;
+        if (requested == ThemeVariant.Dark) return true;
+        if (requested == ThemeVariant.Light) return false;
+        return (Application.Current?.ActualThemeVariant ?? ActualThemeVariant) == ThemeVariant.Dark;
+    }
+
+    // 让页面看到的 prefers-color-scheme 跟着桌面端主题走.
+    // 优先走 ICoreWebView2Profile.PreferredColorScheme (浏览器 Profile 级设置, 开 / 关 F12 DevTools 不会重置,
+    // 原生滚动条与控件也一并跟随); 仅当旧版运行时 QI 不到 ICoreWebView2_13 时回退到 CDP Emulation.setEmulatedMedia.
     private void ApplyColorScheme()
     {
         if (_core == null) return;
-        var scheme = ActualThemeVariant == ThemeVariant.Dark ? "dark" : "light";
+        var mode = GetDesiredWebThemeMode();
+        var isDark = ResolveIsDark();
+        if (_core is ICoreWebView2_13 core13)
+        {
+            ICoreWebView2Profile? profile = null;
+            try
+            {
+                core13.get_Profile(out profile);
+                var preferred = mode switch
+                {
+                    "dark" => WebViewConstants.PreferredColorSchemeDark,
+                    "light" => WebViewConstants.PreferredColorSchemeLight,
+                    _ => WebViewConstants.PreferredColorSchemeAuto
+                };
+                profile?.put_PreferredColorScheme(preferred);
+                Log.Debug("WebView2 已通过 Profile.PreferredColorScheme 设置主题: mode={Mode}, actualDark={IsDark}", mode, isDark);
+                return;
+            }
+            catch (COMException ex)
+            {
+                Log.Warning(ex, "WebView2 设置 Profile.PreferredColorScheme 失败, 回退 CDP");
+            }
+            finally
+            {
+                ((object?)profile as ComObject)?.FinalRelease();
+            }
+        }
+        else
+        {
+            Log.Warning("WebView2 运行时不支持 ICoreWebView2_13, 回退 CDP 模拟 prefers-color-scheme");
+        }
+
+        var scheme = isDark ? "dark" : "light";
         var parameters = $$"""{"features":[{"name":"prefers-color-scheme","value":"{{scheme}}"}]}""";
         try { _core.CallDevToolsProtocolMethod("Emulation.setEmulatedMedia", parameters, _devToolsHandler); }
         catch (COMException ex) { Log.Warning(ex, "WebView2 设置 prefers-color-scheme 失败"); }
     }
 
-    // WebUI 把自己的主题档位存在 localStorage "llbot-theme" (zustand persist, 只存 mode; main.tsx 首屏也读它), 用户在 WebUI 里
-    // 手动选过亮 / 暗的实例就不再看 prefers-color-scheme. 嵌在桌面端里时主题以桌面端为准: 每个文档的脚本跑起来之前先把 mode 改回
-    // auto, 它就跟着上面模拟的 prefers-color-scheme 走. 键名和结构对应 LLBot FE 的 stores/themeStore.ts.
+    // WebUI 把自己的主题档位存在 localStorage "llbot-theme" (zustand persist, 存 mode / selected; main.tsx 首屏也读它).
+    // 嵌在桌面端里时实现双向同步:
+    // 1. 代理 matchMedia('(prefers-color-scheme: dark)'), 避免开着 F12 时 DevTools 拦截或重置原生媒体查询导致页面状态撕裂;
+    // 2. 拦截页面对 localStorage "llbot-theme" 的写入, 用户在 WebUI 里切换 light / dark / auto 时通过 postMessage 同步给桌面端;
+    // 3. 桌面端切换主题时调 window.__llbotDesktopApplyTheme(mode, isDark):
+    //    新版 WebUI 走 llbot:theme-sync 直接更新 themeStore; 旧版 WebUI 优先触发页面内主题按钮或已捕获的 matchMedia change 回调,
+    //    保证 html.dark 与 useThemeStore.isDark (背景画布/主题变量) 始终原子一致, 绝不出现一半黑一半白.
     internal const string ThemeFollowScript = """
         (() => {
           try {
             const key = 'llbot-theme';
-            let obj = null;
-            try { obj = JSON.parse(localStorage.getItem(key) || 'null'); } catch {}
-            if (!obj || typeof obj !== 'object') obj = { state: {}, version: 0 };
-            obj.state = Object.assign({}, obj.state, { mode: 'auto' });
-            localStorage.setItem(key, JSON.stringify(obj));
+            const darkQuery = '(prefers-color-scheme: dark)';
+            const valid = new Set(['light', 'dark', 'auto']);
+            const parseMode = (raw) => {
+              try {
+                const obj = JSON.parse(raw || 'null');
+                const m = obj && obj.state && obj.state.mode;
+                return valid.has(m) ? m : null;
+              } catch {
+                return null;
+              }
+            };
+            const origSetItem = Storage.prototype.setItem;
+            const writeMode = (mode) => {
+              let obj = null;
+              try { obj = JSON.parse(localStorage.getItem(key) || 'null'); } catch {}
+              if (!obj || typeof obj !== 'object') obj = { state: {}, version: 0 };
+              obj.state = Object.assign({}, obj.state, { mode });
+              origSetItem.call(localStorage, key, JSON.stringify(obj));
+            };
+
+            const origMatchMedia = window.matchMedia ? window.matchMedia.bind(window) : null;
+            const darkListeners = new Set();
+            let forcedDark = null;
+
+            if (origMatchMedia && !window.__llbotMatchMediaHooked) {
+              window.__llbotMatchMediaHooked = true;
+              window.matchMedia = function(query) {
+                const mql = origMatchMedia(query);
+                if (typeof query === 'string' && query.replace(/\s+/g, '') === '(prefers-color-scheme:dark)') {
+                  return new Proxy(mql, {
+                    get(target, prop) {
+                      if (prop === 'matches') return forcedDark !== null ? forcedDark : target.matches;
+                      if (prop === 'addEventListener') {
+                        return function(type, fn, opts) {
+                          if (type === 'change' && typeof fn === 'function') darkListeners.add(fn);
+                          return target.addEventListener(type, fn, opts);
+                        };
+                      }
+                      if (prop === 'removeEventListener') {
+                        return function(type, fn, opts) {
+                          if (type === 'change' && typeof fn === 'function') darkListeners.delete(fn);
+                          return target.removeEventListener(type, fn, opts);
+                        };
+                      }
+                      const v = Reflect.get(target, prop, target);
+                      return typeof v === 'function' ? v.bind(target) : v;
+                    }
+                  });
+                }
+                return mql;
+              };
+            }
+
+            let suppress = false;
+            let lastMode = 'auto';
+            writeMode('auto');
+
+            const tryClickOldWebUiButton = (targetMode) => {
+              const labelMap = { light: '亮色', dark: '暗色', auto: '跟随系统' };
+              const section = document.querySelector('section[aria-labelledby="webui-theme-heading"]');
+              if (section) {
+                const targetLabel = labelMap[targetMode];
+                for (const btn of section.querySelectorAll('button')) {
+                  if (btn.textContent && btn.textContent.trim() === targetLabel) {
+                    btn.click();
+                    return parseMode(localStorage.getItem(key)) === targetMode;
+                  }
+                }
+              }
+              const toggle = document.querySelector('button[title="亮色模式"], button[title="暗色模式"], button[title="自动主题 (跟随系统)"]');
+              if (toggle) {
+                for (let i = 0; i < 3 && parseMode(localStorage.getItem(key)) !== targetMode; i++) {
+                  toggle.click();
+                }
+                return parseMode(localStorage.getItem(key)) === targetMode;
+              }
+              return false;
+            };
+
+            window.__llbotDesktopApplyTheme = (targetMode, isDark) => {
+              const mode = valid.has(targetMode) ? targetMode : 'auto';
+              const dark = !!isDark;
+              forcedDark = dark;
+              suppress = true;
+              try {
+                const detail = { mode, isDark: dark, handled: false };
+                window.dispatchEvent(new CustomEvent('llbot:theme-sync', { detail }));
+                if (detail.handled) {
+                  lastMode = mode;
+                  return;
+                }
+                // 兼容未监听 llbot:theme-sync 的旧版 WebUI:
+                // 1) 若页面当前挂有主题按钮, 直接点它让 useThemeStore 原子更新 mode / isDark / 背景画布;
+                if (tryClickOldWebUiButton(mode)) {
+                  lastMode = mode;
+                  return;
+                }
+                // 2) 若当前 store 本身处于 auto 档, 直接触发已捕获的 matchMedia change 回调原子更新 isDark;
+                if (lastMode === 'auto' && darkListeners.size > 0) {
+                  const ev = { matches: dark, media: darkQuery };
+                  for (const fn of darkListeners) {
+                    try { fn(ev); } catch {}
+                  }
+                  return;
+                }
+                // 3) 旧版 WebUI 之前手动切到过 light/dark 且当前不在设置页: 更新存储并在明暗确实不一致时重载, 避免半黑半白.
+                lastMode = mode;
+                writeMode(mode);
+                const curDark = !!document.documentElement?.classList.contains('dark');
+                if (curDark !== dark) {
+                  window.location.reload();
+                }
+              } catch {} finally {
+                suppress = false;
+              }
+            };
+
+            if (!Storage.prototype.__llbotThemeHooked) {
+              Storage.prototype.__llbotThemeHooked = true;
+              Storage.prototype.setItem = function(k, v) {
+                origSetItem.call(this, k, v);
+                if (!suppress && this === window.localStorage && k === key) {
+                  const mode = parseMode(v);
+                  if (mode && mode !== lastMode) {
+                    lastMode = mode;
+                    try { window.chrome?.webview?.postMessage('llbot-theme:' + mode); } catch {}
+                  }
+                }
+              };
+            }
           } catch {}
         })();
         """;
+
+    private void SyncThemeToPage()
+    {
+        if (_core == null) return;
+        var mode = GetDesiredWebThemeMode();
+        var isDark = ResolveIsDark() ? "true" : "false";
+        try { _core.ExecuteScript($"window.__llbotDesktopApplyTheme?.('{mode}', {isDark})", 0); }
+        catch (COMException) { }
+    }
+
+    private void OnWebMessageReceived(ICoreWebView2WebMessageReceivedEventArgs args)
+    {
+        string message;
+        try { args.TryGetWebMessageAsString(out message); }
+        catch (Exception) { return; }
+
+        if (string.IsNullOrEmpty(message) || !message.StartsWith("llbot-theme:", StringComparison.Ordinal)) return;
+        var desktopMode = message["llbot-theme:".Length..] switch
+        {
+            "light" => "light",
+            "dark" => "dark",
+            "auto" => "system",
+            _ => null
+        };
+        if (desktopMode == null) return;
+
+        _suppressPageThemeSync = true;
+        try { ThemeModeRequested?.Invoke(this, desktopMode); }
+        finally { _suppressPageThemeSync = false; }
+    }
 
     private void InstallThemeFollowScript(ICoreWebView2 core)
     {
@@ -494,8 +718,8 @@ public sealed partial class WebView2Host : NativeControlHost, IEmbeddedWebView
         args.get_IsSuccess(out var isSuccess);
         args.get_WebErrorStatus(out var status);
         Log.Information("WebView2 导航完成: success={Success}, status={Status}", isSuccess != 0, status);
-        // 模拟的媒体特性跨导航会保留, 这里再钉一次只是兜底
         ApplyColorScheme();
+        SyncThemeToPage();
         NavigationCompleted?.Invoke(this, new WebViewNavigationCompletedEventArgs(isSuccess != 0, status));
     }
 
@@ -522,12 +746,14 @@ public sealed partial class WebView2Host : NativeControlHost, IEmbeddedWebView
             {
                 if (_navigationHandler != null) core.remove_NavigationCompleted(_navigationToken);
                 if (_newWindowHandler != null) core.remove_NewWindowRequested(_newWindowToken);
+                if (_webMessageHandler != null) core.remove_WebMessageReceived(_webMessageToken);
             }
             controller?.Close();
         }
         catch (COMException) { }
         _navigationHandler = null;
         _newWindowHandler = null;
+        _webMessageHandler = null;
         // 显式放掉 RCW 引用, 不等 GC: 父 HWND 马上就要销毁. ComObject 是 sealed 且只靠 IDynamicInterfaceCastable
         // 暴露接口, 所以要先转成 object 再判断.
         ((object?)core as ComObject)?.FinalRelease();

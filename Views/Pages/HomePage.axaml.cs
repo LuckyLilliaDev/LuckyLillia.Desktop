@@ -14,6 +14,7 @@ public partial class HomePage : UserControl
         InitializeComponent();
         WebView.NavigationCompleted += (_, e) => (DataContext as HomeViewModel)?.ReportNavigation(e.IsSuccess, e.WebErrorStatus);
         WebView.InitializationFailed += (_, ex) => (DataContext as HomeViewModel)?.ReportWebViewFailure(ex);
+        WebView.ThemeModeRequested += (_, mode) => (DataContext as HomeViewModel)?.ReportThemeModeRequested(mode);
         // 打开统一 WebUI 前先放好登录 cookie, 免得桌面端内嵌视图还要输密码
         WebView.CookieProvider = url => (DataContext as HomeViewModel)?.WebUiLoginCookie(url);
     }

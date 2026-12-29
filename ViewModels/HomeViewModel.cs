@@ -67,6 +67,7 @@ public class HomeViewModel : ViewModelBase
     public Func<string, string, Task>? ShowAlertDialog { get; set; }
     public Func<string, Func<Task>, Task>? ShowLoadingDialog { get; set; }
     public Action? NavigateToAbout { get; set; }
+    public Action<string>? ThemeModeRequested { get; set; }
     public Func<Task>? OnDownloadCompleted { get; set; }
 
     /// <summary>终端日志: LLBot 管理进程及其子实例的输出加 Desktop 自己的日志, 工具条点 "终端日志" 后顶替 WebView 显示.</summary>
@@ -986,6 +987,8 @@ public class HomeViewModel : ViewModelBase
         _webViewFailure = ex.Message;
         WebViewSupported = false;
     }
+
+    public void ReportThemeModeRequested(string mode) => ThemeModeRequested?.Invoke(mode);
 
     public void ClearPageError() => PageError = string.Empty;
 

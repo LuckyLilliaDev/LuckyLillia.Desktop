@@ -23,6 +23,7 @@ internal interface IEmbeddedWebView
     Func<string, WebViewCookie?>? CookieProvider { get; set; }
     event EventHandler<WebViewNavigationCompletedEventArgs>? NavigationCompleted;
     event EventHandler<Exception>? InitializationFailed;
+    event EventHandler<string>? ThemeModeRequested;
     void Reload();
     void Shutdown();
     void SetBackgroundMode(bool hidden);
@@ -45,6 +46,7 @@ public sealed class WebViewHost : Decorator
         if (_browser == null) return;
         _browser.NavigationCompleted += (_, args) => NavigationCompleted?.Invoke(this, args);
         _browser.InitializationFailed += (_, error) => InitializationFailed?.Invoke(this, error);
+        _browser.ThemeModeRequested += (_, mode) => ThemeModeRequested?.Invoke(this, mode);
         Child = (Control)_browser;
     }
 
@@ -70,6 +72,7 @@ public sealed class WebViewHost : Decorator
 
     public event EventHandler<WebViewNavigationCompletedEventArgs>? NavigationCompleted;
     public event EventHandler<Exception>? InitializationFailed;
+    public event EventHandler<string>? ThemeModeRequested;
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {

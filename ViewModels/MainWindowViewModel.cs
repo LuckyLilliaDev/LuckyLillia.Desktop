@@ -83,14 +83,9 @@ public class MainWindowViewModel : ViewModelBase
 
         ToggleThemeCommand = ReactiveCommand.Create(ToggleTheme, outputScheduler: AvaloniaUiScheduler.Instance);
 
-        // 设置页的主题下拉框是第二个入口, 切完同步回去; 标题栏按钮切换时也同步给它
-        settingsViewModel.ThemeModeChanged = mode =>
-        {
-            ThemeMode = NormalizeThemeMode(mode);
-            ApplyTheme();
-            _ = _configManager.SetSettingAsync("theme_mode", ThemeMode);
-            _logger.LogInformation("主题切换为: {Theme}", ThemeMode);
-        };
+        // 设置页下拉框和内嵌 WebUI 的主题按钮都经这里统一切换并同步回各入口
+        settingsViewModel.ThemeModeChanged = SetThemeMode;
+        homeViewModel.ThemeModeRequested = SetThemeMode;
 
         homeViewModel.NavigateToAbout = () => SelectedIndex = 2;
         homeViewModel.OnDownloadCompleted = async () => await AboutVM.LoadVersionsAsync();
@@ -119,13 +114,20 @@ public class MainWindowViewModel : ViewModelBase
 
     private void ToggleTheme()
     {
-        ThemeMode = ThemeMode switch
+        var next = ThemeMode switch
         {
             "system" => "dark",
             "dark" => "light",
             _ => "system"
         };
+        SetThemeMode(next);
+    }
 
+    private void SetThemeMode(string mode)
+    {
+        var normalized = NormalizeThemeMode(mode);
+        if (ThemeMode == normalized) return;
+        ThemeMode = normalized;
         ApplyTheme();
         SettingsVM.SyncThemeMode(ThemeMode);
         _ = _configManager.SetSettingAsync("theme_mode", ThemeMode);

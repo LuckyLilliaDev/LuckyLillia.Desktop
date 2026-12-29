@@ -10,7 +10,7 @@
     <!-- 清单里的 supportedOS 列表是 NativeControlHost (WebView2 宿主) 的硬需求: 没有它 Windows 按旧版兼容模式跑, 子窗口不能 WS_EX_LAYERED -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>LuckyLilliaDesktop</AssemblyName>
-    <Version>4.0.2</Version>
+    <Version>4.0.3</Version>
     <!-- 不向 PE 版本资源和托管 AssemblyInfo 写入品牌元数据，使任务管理器和 GetFileVersionInfo 跟随随机 exe 文件名 -->
     <GenerateAssemblyCompanyAttribute>false</GenerateAssemblyCompanyAttribute>
     <GenerateAssemblyProductAttribute>false</GenerateAssemblyProductAttribute>

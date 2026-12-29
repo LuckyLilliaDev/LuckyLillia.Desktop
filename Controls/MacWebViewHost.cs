@@ -41,6 +41,9 @@ internal sealed partial class MacWebViewHost : NativeControlHost, IEmbeddedWebVi
     public Func<string, WebViewCookie?>? CookieProvider { get; set; }
     public event EventHandler<WebViewNavigationCompletedEventArgs>? NavigationCompleted;
     public event EventHandler<Exception>? InitializationFailed;
+#pragma warning disable CS0067
+    public event EventHandler<string>? ThemeModeRequested;
+#pragma warning restore CS0067
 
     protected override unsafe IPlatformHandle CreateNativeControlCore(IPlatformHandle parent)
     {
